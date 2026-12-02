@@ -759,9 +759,11 @@ def _render_s3_backups(conn):
         if st.button("Reload primary database from S3", key="reload_tournament_primary_db", disabled=not restore_primary_confirmed):
             try:
                 local_backup = s3_backup.restore_from_s3(config, config["db_key"], conn)
-                st.session_state["restored_tournament_backup_message"] = (
-                    config["db_key"].rsplit("/", 1)[-1], str(local_backup)
-                )
+                st.session_state["restored_tournament_backup_message"] = {
+                    "name": config["db_key"].rsplit("/", 1)[-1],
+                    "local_backup": str(local_backup),
+                    "primary_saved": True,
+                }
                 st.session_state["clear_admin_editor_state"] = True
                 st.rerun()
             except (s3_backup.S3BackupError, sqlite3.Error, OSError) as error:
@@ -810,15 +812,38 @@ def _render_s3_backups(conn):
                 key="selected_tournament_s3_restore_key",
             )
             confirmed = st.checkbox(
-                "I understand this replaces the current tournament database.",
+                "I understand this replaces the runtime database and updates the primary S3 copy.",
                 key="confirm_tournament_s3_restore",
             )
-            if st.button("Restore selected backup", key="restore_tournament_s3_backup", disabled=not confirmed):
+            if st.button("Restore backup and set as primary", key="restore_tournament_s3_backup", disabled=not confirmed):
                 try:
                     local_backup = s3_backup.restore_from_s3(config, selected_key, conn)
-                    st.session_state["restored_tournament_backup_message"] = (
-                        selected_key.rsplit("/", 1)[-1], str(local_backup)
-                    )
+                    try:
+                        previous_primary_backup = s3_backup.upload_primary_database(config)
+                    except s3_backup.S3BackupError as upload_error:
+                        st.session_state["database_storage_status"] = {
+                            "source": "local",
+                            "remote_exists": True,
+                            "message": "The archive was restored locally, but it was not saved as the primary S3 database.",
+                        }
+                        st.session_state["restored_tournament_backup_message"] = {
+                            "name": selected_key.rsplit("/", 1)[-1],
+                            "local_backup": str(local_backup),
+                            "primary_saved": False,
+                            "primary_error": str(upload_error),
+                        }
+                    else:
+                        st.session_state["database_storage_status"] = {
+                            "source": "s3",
+                            "remote_exists": True,
+                            "message": f"Restored and promoted {selected_key} to the primary S3 database.",
+                        }
+                        st.session_state["restored_tournament_backup_message"] = {
+                            "name": selected_key.rsplit("/", 1)[-1],
+                            "local_backup": str(local_backup),
+                            "primary_saved": True,
+                            "previous_primary_backup": previous_primary_backup,
+                        }
                     st.session_state["clear_admin_editor_state"] = True
                     st.session_state.pop("tournament_s3_backup_listing", None)
                     st.rerun()
@@ -839,7 +864,20 @@ def render_admin_dashboard():
     restored_message = st.session_state.pop("restored_tournament_backup_message", None)
     st.title("Tournament data manager")
     if restored_message:
-        st.success(f"Restored `{restored_message[0]}`. A local pre-restore backup was saved at `{restored_message[1]}`.")
+        if restored_message["primary_saved"]:
+            st.success(
+                f"Restored `{restored_message['name']}` and saved it as the primary S3 database. "
+                f"A local pre-restore backup is at `{restored_message['local_backup']}`."
+            )
+            if restored_message.get("previous_primary_backup"):
+                st.caption(f"The previous primary was archived as `{restored_message['previous_primary_backup']}`.")
+        else:
+            st.warning(
+                f"Restored `{restored_message['name']}` to this runtime, but it is not yet saved as the primary S3 database. "
+                "Use Save current database to S3 before a reboot."
+            )
+            st.error(f"Primary S3 save failed: {restored_message['primary_error']}")
+            st.caption(f"A local pre-restore backup is at `{restored_message['local_backup']}`.")
     st.caption("IDs remain internal. Edit tournament facts here; calculated standings and resolved game details are read-only views.")
     tabs = st.tabs(["Divisions", "Pools", "Teams", "Pool members", "Games", "Schedule checks", "Venues", "Calculated views", "S3 backups"])
     with closing(_connection()) as conn:

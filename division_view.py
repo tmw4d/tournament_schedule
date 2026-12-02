@@ -126,8 +126,11 @@ def _render_pool_tables(division_name, favorite_team=None):
                         f"{'★ ' if is_favorite else ''}{row.position}. {row.team or 'TBD'}"
                         for row, is_favorite in zip(rows.itertuples(), favorite_rows)
                     ],
-                    "Record (W–L, GD)": [f"{row.wins}–{row.losses} ({row.goal_differential:+d})" for row in rows.itertuples()],
-                    "Pool rank": [int(row.final_rank) if pd.notna(row.final_rank) else "—" for row in rows.itertuples()],
+                    "W-L (GD), Rank": [
+                        f"{row.wins}-{row.losses} ({row.goal_differential:+d}), "
+                        f"{int(row.final_rank) if pd.notna(row.final_rank) else '—'}"
+                        for row in rows.itertuples()
+                    ],
                 })
                 favorite_indices = {index for index, is_favorite in enumerate(favorite_rows) if is_favorite}
 
