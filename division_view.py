@@ -1,6 +1,7 @@
 """Division pool play and playoff views."""
 import sqlite3
 from contextlib import closing
+import re
 
 import pandas as pd
 import streamlit as st
@@ -78,7 +79,17 @@ def _render_games(matches, stage, division_name):
 
     games["_sort_time"] = pd.to_datetime(games["Time"], errors="coerce")
     games = games.sort_values(["_sort_time", "Time", "Game"], na_position="last")
-    for location, location_games in games.groupby("Location", sort=False, dropna=False):
+
+    def field_order(location):
+        field_name = str(location).rsplit(" · ", 1)[-1].strip()
+        number = re.search(r"(\d+)\D*$", field_name)
+        if number:
+            return (0, int(number.group(1)), field_name.casefold(), str(location).casefold())
+        return (1, 0, field_name.casefold(), str(location).casefold())
+
+    locations = sorted(games["Location"].dropna().unique(), key=field_order)
+    for location in locations:
+        location_games = games[games["Location"] == location]
         st.subheader(location)
         display_columns = ["Time", "Game", "Matchup", "Score", "Status"]
         table = location_games[display_columns]
